@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>L'Mokhazni Run | Audio Edition</title>
+    <style>
+        :root { --neon-green: #00ff88; --neon-red: #ff3131; --gold: #f1c40f; }
+        body { margin: 0; background: #050505; overflow: hidden; font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; touch-action: none; }
+
+        /* Splash Screen */
+        #splashScreen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; display: flex; justify-content: center; align-items: center;
+            z-index: 200; transition: opacity 0.8s ease;
+        }
+        .splash-content { text-align: center; color: white; }
+        .splash-logo { font-size: 60px; animation: bounce 0.8s infinite alternate ease-in-out; }
+        .loader-bar { width: 150px; height: 4px; background: #222; border-radius: 2px; margin: 20px auto; overflow: hidden; }
+        .loader-progress { width: 0%; height: 100%; background: var(--neon-green); animation: load 2s forwards; }
+        @keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-20px); } }
+        @keyframes load { to { width: 100%; } }
+
+        .overlay { 
+            position: absolute; z-index: 100; text-align: center; color: white; 
+            background: rgba(0, 0, 0, 0.9); backdrop-filter: blur(15px);
+            padding: 30px; border-radius: 30px; border: 3px solid var(--neon-green);
+            width: 280px; box-shadow: 0 0 30px rgba(0,0,0,0.5);
+        }
+
+        .btn { 
+            background: var(--neon-red); border: none; color: white; padding: 15px 0; 
+            width: 100%; font-size: 18px; font-weight: bold; border-radius: 15px; 
+            cursor: pointer; margin-top: 10px; box-shadow: 0 5px 0 #b30000;
+        }
+        .btn-gold { background: var(--gold); color: black; box-shadow: 0 5px 0 #b7950b; }
+        .btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #b30000; }
+
+        #gameUI { position: absolute; top: 20px; width: 90%; display: none; justify-content: space-between; z-index: 50; }
+        .stat { background: rgba(0,0,0,0.8); padding: 8px 15px; border-radius: 12px; color: white; border: 1px solid var(--neon-green); font-weight: bold; }
+        
+        canvas { background: #333; display: none; border-radius: 20px; }
+        #muteBtn { position: absolute; bottom: 20px; right: 20px; z-index: 150; background: rgba(0,0,0,0.5); border: none; color: white; border-radius: 50%; width: 40px; height: 40px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="splashScreen">
+        <div class="splash-content">
+            <div class="splash-logo">🏃‍♂️</div>
+            <h1 style="letter-spacing: 2px;">L'MOKHAZNI RUN</h1>
+            <div class="loader-bar"><div class="loader-progress"></div></div>
+        </div>
+    </div>
+
+    <div id="mainMenu" class="overlay" style="display:none;">
+        <h1>L'MOKHAZNI RUN</h1>
+        <p>الرقم القياسي: <span id="bestDistMenu">0</span>m</p>
+        <button class="btn" onclick="startGame()">إبدأ 🏃‍♂️</button>
+        <button class="btn btn-gold" onclick="showMenu('shopMenu')">المحل 🪙</button>
+    </div>
+
+    <div id="endMenu" class="overlay" style="display:none; border-color: var(--neon-red);">
+        <h2 style="color:var(--neon-red)">حصلتي!</h2>
+        <p>🏁 المسافة: <span id="finalDist">0</span>m</p>
+        <p>🪙 الذهب: <span id="finalCoins">0</span></p>
+        <button class="btn" onclick="startGame()">إعادة 🔄</button>
+        <button class="btn" style="background:#444; box-shadow:0 5px 0 #222;" onclick="showMenu('mainMenu')">القائمة</button>
+    </div>
+
+    <div id="shopMenu" class="overlay" style="display:none; border-color: var(--gold);">
+        <h2>المحل</h2>
+        <div id="skinList"></div>
+        <button class="btn" style="background:#444; box-shadow:0 5px 0 #222;" onclick="showMenu('mainMenu')">رجوع</button>
+    </div>
+
+    <div id="gameUI">
+        <div class="stat">🪙 <span id="liveCoins">0</span></div>
+        <div class="stat">🏁 <span id="liveDist">0</span>m</div>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = Math.min(window.innerWidth, 400);
+    canvas.height = window.innerHeight;
+
+    // --- نظام الصوت (Web Audio API) ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(freq, type, duration, vol) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq/2, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const sfx = {
+        jump: () => playSound(400, 'square', 0.2, 0.1),
+        coin: () => playSound(800, 'sine', 0.1, 0.2),
+        fail: () => playSound(150, 'sawtooth', 0.5, 0.2)
+    };
+
+    let storage = {
+        coins: parseInt(localStorage.getItem('m_run_coins')) || 0,
+        best: parseInt(localStorage.getItem('m_run_best')) || 0,
+        skins: JSON.parse(localStorage.getItem('m_run_skins')) || ['#ff3131'],
+        active: localStorage.getItem('m_run_active') || '#ff3131'
+    };
+
+    const LANES = [canvas.width/4, canvas.width/2, (canvas.width/4)*3];
+    let game, player, npc, obstacles, gold;
+
+    window.addEventListener('load', () => {
+        setTimeout(() => {
+            document.getElementById('splashScreen').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('splashScreen').style.display = 'none';
+                showMenu('mainMenu');
+            }, 800);
+        }, 2200);
+    });
+
+    function showMenu(id) {
+        document.querySelectorAll('.overlay').forEach(m => m.style.display = 'none');
+        if(id !== 'none') document.getElementById(id).style.display = 'block';
+        if(id === 'mainMenu') document.getElementById('bestDistMenu').innerText = storage.best;
+        if(id === 'shopMenu') renderShop();
+    }
+
+    function renderShop() {
+        const items = [{n:'كلاسيك', c:'#ff3131', p:0}, {n:'أزرق', c:'#00a2ff', p:30}, {n:'ذهبي', c:'#f1c40f', p:100}];
+        let html = `<p>🪙 المحفظة: ${storage.coins}</p>`;
+        items.forEach(i => {
+            const owned = storage.skins.includes(i.c);
+            html += `<div style="display:flex; justify-content:space-between; padding:10px; background:rgba(255,255,255,0.1); margin:5px; border-radius:10px;">
+                <div style="width:15px; height:15px; background:${i.c}; border-radius:50%"></div>
+                <button onclick="buySkin('${i.c}', ${i.p})">${owned ? (storage.active==i.c?'مفعل':'اختيار') : i.p+'🪙'}</button>
+            </div>`;
+        });
+        document.getElementById('skinList').innerHTML = html;
+    }
+
+    function buySkin(c, p) {
+        if(storage.skins.includes(c)) storage.active = c;
+        else if(storage.coins >= p) { storage.coins -= p; storage.skins.push(c); storage.active = c; }
+        localStorage.setItem('m_run_coins', storage.coins);
+        localStorage.setItem('m_run_skins', JSON.stringify(storage.skins));
+        localStorage.setItem('m_run_active', storage.active);
+        renderShop();
+    }
+
+    function startGame() {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        showMenu('none');
+        canvas.style.display = 'block';
+        document.getElementById('gameUI').style.display = 'flex';
+        game = { running: true, frame: 0, speed: 8, coins: 0, dist: 0, lane: 1, bg: 0 };
+        player = { x: LANES[1], y: canvas.height - 180, z: 0, v: 0, jump: false };
+        npc = { x: LANES[1], y: canvas.height - 80 };
+        obstacles = []; gold = [];
+        animate();
+    }
+
+    window.addEventListener('keydown', e => {
+        if(!game?.running) return;
+        if(e.key === 'ArrowLeft' && game.lane > 0) game.lane--;
+        if(e.key === 'ArrowRight' && game.lane < 2) game.lane++;
+        if((e.key === ' ' || e.key === 'ArrowUp') && !player.jump) { 
+            player.jump = true; player.v = 17; 
+            sfx.jump();
+        }
+    });
+
+    // Touch Controls
+    let touchStartX = 0;
+    window.addEventListener('touchstart', e => touchStartX = e.touches[0].clientX);
+    window.addEventListener('touchend', e => {
+        if(!game?.running) return;
+        let diff = e.changedTouches[0].clientX - touchStartX;
+        if(Math.abs(diff) > 30) {
+            if(diff > 0 && game.lane < 2) game.lane++;
+            else if(diff < 0 && game.lane > 0) game.lane--;
+        } else if(!player.jump) {
+            player.jump = true; player.v = 17; 
+            sfx.jump();
+        }
+    });
+
+    function update() {
+        if(!game.running) return;
+        game.frame++; game.dist += game.speed/10; game.bg = (game.bg + game.speed)%100;
+        player.x += (LANES[game.lane] - player.x) * 0.15;
+        npc.x += (player.x - npc.x) * 0.08;
+
+        if(player.jump) {
+            player.z += player.v; player.v -= 0.8;
+            if(player.z <= 0) { player.z = 0; player.jump = false; }
+        }
+
+        if(game.frame % 80 === 0) obstacles.push({x: LANES[Math.floor(Math.random()*3)], y: -100});
+        obstacles.forEach((o, i) => {
+            o.y += game.speed;
+            if(Math.abs(player.x - o.x) < 30 && o.y > player.y-50 && o.y < player.y && player.z < 40) {
+                game.running = false;
+                sfx.fail();
+                storage.coins += game.coins;
+                if(Math.floor(game.dist) > storage.best) storage.best = Math.floor(game.dist);
+                localStorage.setItem('m_run_coins', storage.coins);
+                localStorage.setItem('m_run_best', storage.best);
+                document.getElementById('finalDist').innerText = Math.floor(game.dist);
+                document.getElementById('finalCoins').innerText = game.coins;
+                showMenu('endMenu');
+            }
+        });
+
+        if(game.frame % 40 === 0) gold.push({x: LANES[Math.floor(Math.random()*3)], y: -50});
+        gold.forEach((c, i) => {
+            c.y += game.speed;
+            if(Math.abs(player.x - c.x) < 30 && Math.abs((player.y-player.z) - c.y) < 40) { 
+                gold.splice(i, 1); game.coins++; sfx.coin();
+            }
+        });
+    }
+
+    function draw() {
+        ctx.fillStyle = '#333'; ctx.fillRect(0,0,canvas.width, canvas.height);
+        LANES.forEach(x => {
+            ctx.fillStyle = '#444'; ctx.fillRect(x-40, 0, 80, canvas.height);
+            ctx.fillStyle = '#666'; for(let i=0; i<15; i++) ctx.fillRect(x-2, (i*100)+game.bg, 4, 50);
+        });
+        gold.forEach(c => { ctx.fillStyle = '#f1c40f'; ctx.beginPath(); ctx.arc(c.x, c.y, 12, 0, Math.PI*2); ctx.fill(); });
+        obstacles.forEach(o => { ctx.fillStyle = '#222'; ctx.fillRect(o.x-30, o.y, 60, 90); ctx.strokeStyle='#ff3131'; ctx.strokeRect(o.x-30, o.y, 60, 90); });
+        
+        ctx.fillStyle = '#1a2a6c'; ctx.fillRect(npc.x-20, npc.y + Math.sin(game.frame*0.2)*5, 40, 60);
+        
+        let py = player.y - player.z + Math.sin(game.frame*0.3)*5;
+        ctx.fillStyle = storage.active; ctx.fillRect(player.x-18, py, 36, 50);
+        ctx.fillStyle = '#ffdbac'; ctx.fillRect(player.x-12, py-20, 24, 20);
+
+        document.getElementById('liveCoins').innerText = game.coins;
+        document.getElementById('liveDist').innerText = Math.floor(game.dist);
+    }
+
+    function animate() {
+        if(!game.running) return;
+        update(); draw();
+        requestAnimationFrame(animate);
+    }
+</script>
+</body>
+</html>
